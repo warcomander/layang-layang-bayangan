@@ -6,7 +6,9 @@ Indonesian to be turned into an AI animation. The story itself lives in
 story.txt, shipped in this repository; this program only reads that file,
 checks it against the brief (UTF-8 text, 1 to 1000 characters, not only
 whitespace), and writes it byte for byte to /output/entry.txt, the file
-the sealed scorer reads.
+the sealed scorer reads. After writing, it reads the output back and
+verifies byte for byte that it matches the story, so a truncated or
+corrupted write can never pass silently.
 
 Run:  python3 main.py [output-path]     (default output: /output/entry.txt)
 
@@ -14,6 +16,7 @@ Deterministic: same input file, same output bytes, every run. No network,
 no environment secrets, no files outside this repository.
 """
 
+import hashlib
 import os
 import sys
 
@@ -58,11 +61,38 @@ def write_entry(story, output_path):
     return output_path
 
 
+def verify_output(story, output_path):
+    """Read the output back and compare it byte for byte with the story.
+
+    Returns the sha256 hex digest of the verified output. Raises
+    ValueError with a clear message when the bytes do not match, so a
+    truncated or corrupted write exits non-zero instead of passing
+    silently.
+    """
+    expected = story.encode("utf-8")
+    with open(output_path, "rb") as handle:
+        actual = handle.read()
+    digest = hashlib.sha256(actual).hexdigest()
+    if actual != expected:
+        raise ValueError(
+            "verification failed: %s holds %d bytes but the story is "
+            "%d bytes; output does not match story.txt"
+            % (output_path, len(actual), len(expected))
+        )
+    return digest
+
+
 def main(argv):
     output_path = argv[1] if len(argv) > 1 else DEFAULT_OUTPUT
     story = validate(load_story(repo_root()))
     write_entry(story, output_path)
+    try:
+        digest = verify_output(story, output_path)
+    except ValueError as exc:
+        print("error: %s" % exc, file=sys.stderr)
+        return 1
     print("wrote %d characters to %s" % (len(story), output_path))
+    print("sha256: %s" % digest)
     return 0
 
 
